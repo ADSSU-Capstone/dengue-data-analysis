@@ -835,85 +835,157 @@ with tabs[10]:
         st.pyplot(fig)
         plt.close(fig)
 
-        # Facility map: map admitted DRU records to the municipality of the DRU.
-        # Points represent municipal centroids, not exact hospital coordinates.
-        st.markdown("#### Map of admitted cases by reporting-facility municipality")
-        dru_map_rows = df_f[df_f["Admitted"] == "Yes"].dropna(subset=["DRU_Municipality_Code"]).copy()
-        dru_map_rows["DRU_Municipality_Code"] = dru_map_rows["DRU_Municipality_Code"].astype(str).str.strip()
-        dru_municipality = {
-            "1600301": "Bayugan", "1600302": "Bunawan", "1600303": "Esperanza",
-            "1600304": "La Paz", "1600305": "Loreto", "1600306": "Prosperidad",
-            "1600307": "Rosario", "1600308": "San Francisco", "1600309": "San Luis",
-            "1600310": "Santa Josefa", "1600311": "Talacogon", "1600312": "Trento",
-            "1600313": "Veruela", "1600314": "Sibagat"
+        # Hospital map: use facility-level map pins (not municipal centroids).
+        # Coordinates are manually verified from public map/place references.
+        st.markdown("#### Hospital locations and admitted dengue records")
+
+        def facility_key(value):
+            return re.sub(r"[^A-Z0-9]", "", str(value).upper())
+
+        facility_aliases = {
+            # Agusan del Sur hospitals
+            "DOPLAZAMEMORIALHOSPITAL": "Democrito O. Plaza Memorial Hospital",
+            "DEMOCritOOPLAZAMEMORIALHOSPITAL".upper(): "Democrito O. Plaza Memorial Hospital",
+            "BUNAWANDISTRICTHOSPITAL": "Valentina Galido Plaza Memorial Hospital",
+            "VALENTINAGALIDOPLAZAMEMORIALHOSPITAL": "Valentina Galido Plaza Memorial Hospital",
+            "LORETOMUNICIPALHOSPITAL": "Loreto District Hospital",
+            "LORETODOSTRICTHOSPITAL": "Loreto District Hospital",
+            "SANFRANCISCODOCTORSHOSPITALINC": "San Francisco Doctors Hospital, Inc.",
+            "SANFRANCISCODOCTORSHOSPITAL": "San Francisco Doctors Hospital, Inc.",
+            "TALACOGONDISTRICTHOSPITAL": "Talacogon District Hospital",
+            "ESPERANZAMEDICARECOMMUNITYHOSPITAL": "Esperanza Medicare Community Hospital",
+            "BAYUGANCITYDOCTORSHOSPITAL": "Bayugan City Doctors Hospital",
+            "BAYUGANCOMMUNITYHOSPITAL": "Bayugan City Community Hospital",
+            "BAYUGANCITYCOMMUNITYHOSPITAL": "Bayugan City Community Hospital",
+            "PHILSAGAMININGHOSPITAL": "Philsaga Mining Hospital",
+            # Nearby referral hospital also present in the dataset
+            "LIANGADISTRICTHOSPITAL": "Lianga District Hospital",
         }
-        dru_muni_centers = {
-            "Bayugan": (8.71, 125.74), "Bunawan": (8.18, 125.99),
-            "Esperanza": (8.67, 125.64), "La Paz": (8.27, 125.80),
-            "Loreto": (8.18, 125.85), "Prosperidad": (8.60, 125.91),
-            "Rosario": (8.38, 126.00), "San Francisco": (8.50, 125.97),
-            "San Luis": (8.47, 125.96), "Santa Josefa": (7.98, 126.03),
-            "Talacogon": (8.45, 125.78), "Trento": (8.04, 126.06),
-            "Veruela": (8.06, 125.95), "Sibagat": (8.82, 125.69)
+
+        # Latitude/longitude point for the hospital itself, not the municipality center.
+        # Coordinates are based on publicly listed map pins / OpenStreetMap entries.
+        hospital_locations = {
+            "Democrito O. Plaza Memorial Hospital": {
+                "lat": 8.5970625, "lon": 125.8921094,
+                "address": "Purok 2, Patin-ay, Prosperidad, Agusan del Sur"
+            },
+            "Valentina Galido Plaza Memorial Hospital": {
+                "lat": 8.1755700, "lon": 125.9961870,
+                "address": "Purok 2, San Teodoro, Bunawan, Agusan del Sur"
+            },
+            "Loreto District Hospital": {
+                "lat": 8.1843375, "lon": 125.8543594,
+                "address": "Casal Street, Poblacion, Loreto, Agusan del Sur"
+            },
+            "Talacogon District Hospital": {
+                "lat": 8.4548625, "lon": 125.7820781,
+                "address": "Purok Bayabas, San Isidro, Talacogon, Agusan del Sur"
+            },
+            "Esperanza Medicare Community Hospital": {
+                "lat": 8.6781875, "lon": 125.6545469,
+                "address": "Purok 11, Poblacion, Esperanza, Agusan del Sur"
+            },
+            "San Francisco Doctors Hospital, Inc.": {
+                "lat": 8.5226375, "lon": 125.9628281,
+                "address": "National Highway, Barangay Hubang, San Francisco, Agusan del Sur"
+            },
+            "Bayugan City Doctors Hospital": {
+                "lat": 8.7218375, "lon": 125.7346719,
+                "address": "Maygatasan, Bayugan City, Agusan del Sur"
+            },
+            "Bayugan City Community Hospital": {
+                "lat": 8.7120625, "lon": 125.7510781,
+                "address": "Casuy Street, Poblacion, Bayugan City, Agusan del Sur"
+            },
+            "Philsaga Mining Hospital": {
+                "lat": 8.2518500, "lon": 126.0374300,
+                "address": "Barangay Consuelo, Bunawan, Agusan del Sur"
+            },
+            "Lianga District Hospital": {
+                "lat": 8.6780125, "lon": 126.0898594,
+                "address": "Surigao-Davao Coastal Road, Lianga, Surigao del Sur"
+            },
         }
-        dru_map_rows["DRU_Municipality"] = dru_map_rows["DRU_Municipality_Code"].map(dru_municipality)
-        dru_map_rows = dru_map_rows.dropna(subset=["DRU_Municipality"])
-        if len(dru_map_rows):
-            facility_map = (
-                dru_map_rows.groupby("DRU_Municipality")
-                .agg(
-                    Admitted_Cases=("Admitted", "size"),
-                    Reporting_Facilities=("DRU_Name", "nunique"),
-                    Facility_Names=("DRU_Name", lambda s: ", ".join(
-                        s.dropna().value_counts().head(5).index.tolist()
-                    ))
-                )
+
+        map_rows = df_f[df_f["Admitted"] == "Yes"].dropna(subset=["DRU_Name"]).copy()
+        map_rows["Facility_Key"] = map_rows["DRU_Name"].apply(facility_key)
+        map_rows["Hospital"] = map_rows["Facility_Key"].map(facility_aliases)
+        map_rows = map_rows.dropna(subset=["Hospital"])
+
+        if not map_rows.empty:
+            hospital_map = (
+                map_rows.groupby("Hospital")
+                .size()
+                .rename("Admitted_Cases")
                 .reset_index()
             )
-            facility_map["lat"] = facility_map["DRU_Municipality"].map(
-                lambda x: dru_muni_centers[x][0]
+            hospital_map["lat"] = hospital_map["Hospital"].map(
+                lambda name: hospital_locations.get(name, {}).get("lat")
             )
-            facility_map["lon"] = facility_map["DRU_Municipality"].map(
-                lambda x: dru_muni_centers[x][1]
+            hospital_map["lon"] = hospital_map["Hospital"].map(
+                lambda name: hospital_locations.get(name, {}).get("lon")
             )
-            fig_facility_map = px.scatter_map(
-                facility_map,
-                lat="lat",
-                lon="lon",
-                size="Admitted_Cases",
-                color="Admitted_Cases",
-                color_continuous_scale="Reds",
-                size_max=48,
-                zoom=8,
-                center={"lat": 8.5, "lon": 125.9},
-                map_style="open-street-map",
-                hover_name="DRU_Municipality",
-                hover_data={
-                    "Admitted_Cases": True,
-                    "Reporting_Facilities": True,
-                    "Facility_Names": True,
-                    "lat": False,
-                    "lon": False
-                },
-                title="Admitted dengue records by DRU municipality"
+            hospital_map["Address"] = hospital_map["Hospital"].map(
+                lambda name: hospital_locations.get(name, {}).get("address", "Location not verified")
             )
-            fig_facility_map.update_layout(
-                margin={"r": 0, "t": 45, "l": 0, "b": 0}, height=560
-            )
-            st.plotly_chart(fig_facility_map, use_container_width=True)
-            st.caption(
-                "Map points are placed at municipality centers using the Muncity DRU code. "
-                "They show the reporting-facility municipality, not the exact hospital building. "
-                "The hover details list the top reporting facilities in each municipality."
-            )
-            st.dataframe(
-                facility_map[["DRU_Municipality", "Admitted_Cases", "Reporting_Facilities", "Facility_Names"]]
-                .sort_values("Admitted_Cases", ascending=False),
-                use_container_width=True,
-                hide_index=True
-            )
+            mapped = hospital_map.dropna(subset=["lat", "lon"]).copy()
+            not_mapped = hospital_map[hospital_map[["lat", "lon"]].isna().any(axis=1)].copy()
+
+            if not mapped.empty:
+                fig_hospital_map = px.scatter_map(
+                    mapped,
+                    lat="lat",
+                    lon="lon",
+                    size="Admitted_Cases",
+                    color="Admitted_Cases",
+                    color_continuous_scale="Reds",
+                    size_max=42,
+                    zoom=7,
+                    center={"lat": 8.48, "lon": 125.91},
+                    map_style="open-street-map",
+                    hover_name="Hospital",
+                    hover_data={
+                        "Admitted_Cases": True,
+                        "Address": True,
+                        "lat": False,
+                        "lon": False
+                    },
+                    title="Admitted Dengue Cases at Hospital Locations"
+                )
+                fig_hospital_map.update_layout(
+                    margin={"r": 0, "t": 45, "l": 0, "b": 0}, height=600
+                )
+                st.plotly_chart(fig_hospital_map, use_container_width=True)
+                st.caption(
+                    "Each marker is positioned at the mapped hospital site. Marker size and color "
+                    "represent the number of admitted records associated with the corresponding "
+                    "NameOfDru entry in the filtered dataset."
+                )
+                st.dataframe(
+                    mapped[["Hospital", "Address", "Admitted_Cases"]]
+                    .sort_values("Admitted_Cases", ascending=False),
+                    use_container_width=True,
+                    hide_index=True
+                )
+            else:
+                st.info("No hospital with a verified facility-level map point appears in the current filters.")
+
+            if not not_mapped.empty:
+                st.caption(
+                    "Some hospital names in the filtered records are not plotted because an exact "
+                    "facility-level location could not be verified. They remain in the hospital "
+                    "ranking table above; no municipal-centroid substitute is used."
+                )
+                st.dataframe(
+                    not_mapped[["Hospital", "Admitted_Cases"]],
+                    use_container_width=True,
+                    hide_index=True
+                )
         else:
-            st.info("No mappable DRU municipality codes are available in the current filters.")
+            st.info(
+                "No admitted records matched the verified hospital-name list in the current filters. "
+                "The facility ranking table above still includes the dataset's recorded names."
+            )
 
         st.download_button(
             "Download NameOfDru admitted-case summary",
@@ -970,11 +1042,12 @@ with tabs[10]:
         st.info("No valid DAdmit dates are available for admitted records under the current filters.")
 
     st.warning(
-        "Budget-allocation interpretation: use these counts as a preliminary workload indicator, "
-        "not as a confirmed count of patients physically admitted at each hospital. NameOfDru "
-        "identifies the reporting Disease Reporting Unit, while Place Consulted is a separate "
-        "dataset field and may contain RHUs, hospitals, or other entries. Confirm the actual "
-        "admitting-facility field and standardize facility names with the data provider before "
-        "making hospital-specific budget decisions."
+        "Map-location note: markers show the mapped locations of the named hospitals, not "
+        "municipality centers. However, the case counts are grouped from NameOfDru among records "
+        "marked Admitted = Y. NameOfDru identifies the reporting Disease Reporting Unit and does "
+        "not by itself prove that the patient was physically admitted at that same hospital. "
+        "Place Consulted is shown separately and is not treated as the admitting-hospital field. "
+        "Confirm the actual admitting-facility field with the data provider before using these "
+        "counts as the final basis for hospital-specific budget allocation."
     )
 
