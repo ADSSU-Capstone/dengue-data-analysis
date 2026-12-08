@@ -862,48 +862,45 @@ with tabs[10]:
             "LIANGADISTRICTHOSPITAL": "Lianga District Hospital",
         }
 
-        # Latitude/longitude point for the hospital itself, not the municipality center.
-        # Coordinates are based on publicly listed map pins / OpenStreetMap entries.
+        # Exact facility-level coordinates for mapped hospital buildings.
+        # These are NOT municipal centroid coordinates.
+        # Facilities without a verified building pin are intentionally left unmapped.
         hospital_locations = {
             "Democrito O. Plaza Memorial Hospital": {
-                "lat": 8.5970625, "lon": 125.8921094,
+                "lat": 8.54670, "lon": 125.94236,
                 "address": "Purok 2, Patin-ay, Prosperidad, Agusan del Sur"
             },
             "Valentina Galido Plaza Memorial Hospital": {
-                "lat": 8.1755700, "lon": 125.9961870,
+                "lat": 8.17557, "lon": 125.996187,
                 "address": "Purok 2, San Teodoro, Bunawan, Agusan del Sur"
             },
             "Loreto District Hospital": {
-                "lat": 8.1843375, "lon": 125.8543594,
+                "lat": 8.18425, "lon": 125.85436,
                 "address": "Casal Street, Poblacion, Loreto, Agusan del Sur"
             },
             "Talacogon District Hospital": {
-                "lat": 8.4548625, "lon": 125.7820781,
+                "lat": 8.45487, "lon": 125.78205,
                 "address": "Purok Bayabas, San Isidro, Talacogon, Agusan del Sur"
             },
-            "Esperanza Medicare Community Hospital": {
-                "lat": 8.6781875, "lon": 125.6545469,
-                "address": "Purok 11, Poblacion, Esperanza, Agusan del Sur"
-            },
             "San Francisco Doctors Hospital, Inc.": {
-                "lat": 8.5226375, "lon": 125.9628281,
+                "lat": 8.52252, "lon": 125.96412,
                 "address": "National Highway, Barangay Hubang, San Francisco, Agusan del Sur"
             },
             "Bayugan City Doctors Hospital": {
-                "lat": 8.7218375, "lon": 125.7346719,
-                "address": "Maygatasan, Bayugan City, Agusan del Sur"
+                "lat": 8.72198, "lon": 125.73458,
+                "address": "Davao-Agusan National Highway, Bayugan City, Agusan del Sur"
             },
             "Bayugan City Community Hospital": {
-                "lat": 8.7120625, "lon": 125.7510781,
+                "lat": 8.71208, "lon": 125.75126,
                 "address": "Casuy Street, Poblacion, Bayugan City, Agusan del Sur"
             },
             "Philsaga Mining Hospital": {
-                "lat": 8.2518500, "lon": 126.0374300,
+                "lat": 8.25185, "lon": 126.03743,
                 "address": "Barangay Consuelo, Bunawan, Agusan del Sur"
             },
             "Lianga District Hospital": {
-                "lat": 8.6780125, "lon": 126.0898594,
-                "address": "Surigao-Davao Coastal Road, Lianga, Surigao del Sur"
+                "lat": 8.62785, "lon": 126.09009,
+                "address": "National Highway, Lianga, Surigao del Sur"
             },
         }
 
@@ -932,17 +929,50 @@ with tabs[10]:
             not_mapped = hospital_map[hospital_map[["lat", "lon"]].isna().any(axis=1)].copy()
 
             if not mapped.empty:
+                st.markdown("#### Individual hospital-site map")
+                st.caption(
+                    "Each pin represents a specific hospital building. Select a hospital to zoom "
+                    "to its site and inspect its immediate street-level surroundings."
+                )
+
+                hospital_options = ["All mapped hospitals"] + sorted(mapped["Hospital"].unique().tolist())
+                selected_hospital = st.selectbox(
+                    "Focus on a hospital",
+                    options=hospital_options,
+                    key="hospital_site_focus"
+                )
+
+                if selected_hospital == "All mapped hospitals":
+                    map_view = mapped.copy()
+                    center = {
+                        "lat": float(map_view["lat"].mean()),
+                        "lon": float(map_view["lon"].mean())
+                    }
+                    zoom_level = 8.5
+                    fit_mode = "locations"
+                    map_title = "Individual hospital sites and admitted dengue cases"
+                else:
+                    map_view = mapped[mapped["Hospital"] == selected_hospital].copy()
+                    center = {
+                        "lat": float(map_view.iloc[0]["lat"]),
+                        "lon": float(map_view.iloc[0]["lon"])
+                    }
+                    zoom_level = 16
+                    fit_mode = None
+                    map_title = f"Hospital site: {selected_hospital}"
+
                 fig_hospital_map = px.scatter_map(
-                    mapped,
+                    map_view,
                     lat="lat",
                     lon="lon",
                     size="Admitted_Cases",
                     color="Admitted_Cases",
                     color_continuous_scale="Reds",
-                    size_max=42,
-                    zoom=7,
-                    center={"lat": 8.48, "lon": 125.91},
-                    map_style="open-street-map",
+                    size_max=30 if selected_hospital == "All mapped hospitals" else 24,
+                    zoom=zoom_level,
+                    center=center,
+                    fitbounds=fit_mode,
+                    map_style="carto-positron",
                     hover_name="Hospital",
                     hover_data={
                         "Admitted_Cases": True,
@@ -950,31 +980,41 @@ with tabs[10]:
                         "lat": False,
                         "lon": False
                     },
-                    title="Admitted Dengue Cases at Hospital Locations"
+                    text="Hospital",
+                    title=map_title
+                )
+                fig_hospital_map.update_traces(
+                    textposition="top right",
+                    textfont=dict(size=11, color="#172033"),
+                    marker=dict(opacity=0.88)
                 )
                 fig_hospital_map.update_layout(
-                    margin={"r": 0, "t": 45, "l": 0, "b": 0}, height=600
+                    margin={"r": 0, "t": 48, "l": 0, "b": 0},
+                    height=650,
+                    legend_title_text="Admitted cases"
                 )
                 st.plotly_chart(fig_hospital_map, use_container_width=True)
-                st.caption(
-                    "Each marker is positioned at the mapped hospital site. Marker size and color "
-                    "represent the number of admitted records associated with the corresponding "
-                    "NameOfDru entry in the filtered dataset."
-                )
+
+                if selected_hospital != "All mapped hospitals":
+                    selected_row = map_view.iloc[0]
+                    google_maps_url = (
+                        "https://www.google.com/maps/search/?api=1&query="
+                        f"{selected_row['lat']},{selected_row['lon']}"
+                    )
+                    st.link_button("Open this exact hospital pin in Google Maps", google_maps_url)
+
+                st.markdown("#### Hospital case ranking")
                 st.dataframe(
                     mapped[["Hospital", "Address", "Admitted_Cases"]]
                     .sort_values("Admitted_Cases", ascending=False),
                     use_container_width=True,
                     hide_index=True
                 )
-            else:
-                st.info("No hospital with a verified facility-level map point appears in the current filters.")
-
             if not not_mapped.empty:
                 st.caption(
-                    "Some hospital names in the filtered records are not plotted because an exact "
-                    "facility-level location could not be verified. They remain in the hospital "
-                    "ranking table above; no municipal-centroid substitute is used."
+                    "Some facility names are not plotted because an exact hospital-site coordinate "
+                    "could not be verified. They remain in the ranking table; no municipal-center "
+                    "or estimated substitute pin is used."
                 )
                 st.dataframe(
                     not_mapped[["Hospital", "Admitted_Cases"]],
