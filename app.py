@@ -949,7 +949,6 @@ with tabs[10]:
                         "lon": float(map_view["lon"].mean())
                     }
                     zoom_level = 8.5
-                    fit_mode = "locations"
                     map_title = "Individual hospital sites and admitted dengue cases"
                 else:
                     map_view = mapped[mapped["Hospital"] == selected_hospital].copy()
@@ -958,7 +957,6 @@ with tabs[10]:
                         "lon": float(map_view.iloc[0]["lon"])
                     }
                     zoom_level = 16
-                    fit_mode = None
                     map_title = f"Hospital site: {selected_hospital}"
 
                 fig_hospital_map = px.scatter_map(
@@ -971,7 +969,6 @@ with tabs[10]:
                     size_max=30 if selected_hospital == "All mapped hospitals" else 24,
                     zoom=zoom_level,
                     center=center,
-                    fitbounds=fit_mode,
                     map_style="carto-positron",
                     hover_name="Hospital",
                     hover_data={
