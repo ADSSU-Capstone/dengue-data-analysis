@@ -582,13 +582,15 @@ with tabs[4]:
         ax.set_ylabel("Cases")
         ax.set_title("Monthly incidence")
         ax.grid(alpha=0.3)
-        # Adaptive date ticks keep the full filtered range visible without crowding labels.
-        locator = mdates.AutoDateLocator(minticks=5, maxticks=9)
+        # Show month and year together on every tick (e.g., Jul 2023).
+        # This avoids ConciseDateFormatter placing the year on a separate row.
+        locator = mdates.AutoDateLocator(minticks=5, maxticks=8)
         ax.xaxis.set_major_locator(locator)
-        ax.xaxis.set_major_formatter(mdates.ConciseDateFormatter(locator))
+        ax.xaxis.set_major_formatter(mdates.DateFormatter("%b %Y"))
+        ax.set_xlabel("Month and year")
         ax.set_xlim(monthly.index.min(), monthly.index.max())
         ax.margins(x=0.01)
-        fig.autofmt_xdate(rotation=45, ha="right")
+        fig.autofmt_xdate(rotation=35, ha="right")
         fig.tight_layout()
         st.pyplot(fig)
         plt.close()
@@ -600,13 +602,14 @@ with tabs[4]:
         ax.set_ylabel("Cases")
         ax.set_title("Weekly incidence")
         ax.grid(alpha=0.3)
-        # Keep weekly observations while adapting date-label spacing to the selected range.
-        locator = mdates.AutoDateLocator(minticks=5, maxticks=9)
+        # Weekly data remain weekly; labels identify the month and year together.
+        locator = mdates.AutoDateLocator(minticks=5, maxticks=8)
         ax.xaxis.set_major_locator(locator)
-        ax.xaxis.set_major_formatter(mdates.ConciseDateFormatter(locator))
+        ax.xaxis.set_major_formatter(mdates.DateFormatter("%b %Y"))
+        ax.set_xlabel("Week beginning (month and year)")
         ax.set_xlim(weekly.index.min(), weekly.index.max())
         ax.margins(x=0.01)
-        fig.autofmt_xdate(rotation=45, ha="right")
+        fig.autofmt_xdate(rotation=35, ha="right")
         fig.tight_layout()
         st.pyplot(fig)
         plt.close()
