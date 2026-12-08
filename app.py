@@ -10,6 +10,7 @@ import streamlit as st
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import matplotlib.dates as mdates
 import plotly.express as px
 import plotly.graph_objects as go
 from sklearn.cluster import KMeans
@@ -141,6 +142,11 @@ def preprocess(df_raw):
     c_out = resolve_column(df, ["OUTCOME", "Outcome"])
     c_onset = resolve_column(df, ["DOnset", "Date Onset", "Date_Onset"])
     c_caseid = resolve_column(df, ["CASE ID", "CaseID"])
+    c_dru = resolve_column(df, ["NameOfDru", "Name Of DRU", "DRU Name"])
+    c_place = resolve_column(df, ["Place Consulted", "PlaceConsulted"])
+    c_admitted = resolve_column(df, ["Admitted", "Admission Status"])
+    c_dadmit = resolve_column(df, ["DAdmit", "Date Admitted", "Admission Date"])
+    c_dru_muni = resolve_column(df, ["Muncity DRU", "Municipality DRU", "DRU Municipality Code"])
 
     clean = pd.DataFrame()
     clean["Year"] = pd.to_numeric(df[c_year].apply(clean_text), errors="coerce") if c_year else np.nan
@@ -154,6 +160,21 @@ def preprocess(df_raw):
     clean["Outcome"] = df[c_out].apply(normalize_outcome) if c_out else "Unknown"
     clean["Date_Onset"] = pd.to_datetime(df[c_onset], errors="coerce") if c_onset else pd.NaT
     clean["Case_ID"] = df[c_caseid].apply(clean_text) if c_caseid else np.nan
+    # Keep the two facility fields separate: NameOfDru is the reporting DRU,
+    # while Place Consulted records the facility/place consulted. Do not silently
+    # assume either field is always the actual admitting hospital.
+    clean["DRU_Name"] = df[c_dru].apply(clean_title) if c_dru else np.nan
+    clean["DRU_Municipality_Code"] = (
+        df[c_dru_muni].apply(clean_text).str.replace(r"\.0$", "", regex=True)
+        if c_dru_muni else np.nan
+    )
+    clean["Place_Consulted"] = df[c_place].apply(clean_title) if c_place else np.nan
+    clean["Admitted"] = (
+        df[c_admitted].apply(clean_text).str.upper().map({"Y": "Yes", "YES": "Yes", "1": "Yes",
+                                                         "N": "No", "NO": "No", "0": "No"})
+        if c_admitted else "Unknown"
+    )
+    clean["Admission_Date"] = pd.to_datetime(df[c_dadmit], errors="coerce") if c_dadmit else pd.NaT
 
     clean = clean.dropna(subset=["Year", "Morbidity_Week", "Age"])
     clean = clean[(clean["Age"] >= 0) & (clean["Age"] <= 120)]
@@ -254,8 +275,35 @@ def compute_all(df_filtered):
     results["clin_age"] = pd.crosstab(df_filtered["Age_Band"].astype(str), df_filtered["Clinical"])
     results["case_age"] = pd.crosstab(df_filtered["Age_Band"].astype(str), df_filtered["Case_Class"])
     results["yearly"] = df_filtered.groupby("Year").size().sort_index()
-    results["monthly"] = (df_filtered.dropna(subset=["Date_Onset"]).groupby("Month_Year").size().asfreq("MS").fillna(0))
-    results["weekly"] = (df_filtered.dropna(subset=["Date_Onset"]).groupby("Week_Year").size().sort_index())
+    monthly_source = df_filtered.dropna(subset=["Date_Onset"]).groupby("Month_Year").size().sort_index()
+    if len(monthly_source):
+        monthly_index = pd.date_range(monthly_source.index.min(), monthly_source.index.max(), freq="MS")
+        results["monthly"] = monthly_source.reindex(monthly_index, fill_value=0)
+    else:
+        results["monthly"] = pd.Series(dtype=float)
+
+    weekly_source = df_filtered.dropna(subset=["Date_Onset"]).groupby("Week_Year").size().sort_index()
+    if len(weekly_source):
+        weekly_index = pd.date_range(weekly_source.index.min(), weekly_source.index.max(), freq="W-MON")
+        results["weekly"] = weekly_source.reindex(weekly_index, fill_value=0)
+    else:
+        results["weekly"] = pd.Series(dtype=float)
+
+    # Admission/facility summaries are calculated from the same active dashboard filters.
+    admitted_rows = df_filtered[df_filtered["Admitted"] == "Yes"].copy()
+    results["admitted_total"] = len(admitted_rows)
+    results["admission_status"] = df_filtered["Admitted"].value_counts(dropna=False)
+    results["admitted_by_dru"] = (
+        admitted_rows["DRU_Name"].dropna().value_counts().sort_values(ascending=False)
+    )
+    results["admitted_by_place"] = (
+        admitted_rows["Place_Consulted"].dropna().value_counts().sort_values(ascending=False)
+    )
+    results["admitted_by_date"] = (
+        admitted_rows.dropna(subset=["Admission_Date"])
+        .groupby(admitted_rows["Admission_Date"].dropna().dt.to_period("M").dt.to_timestamp()).size()
+        .sort_index()
+    )
     results["muni_counts"] = df_filtered["Municipality"].value_counts()
     results["brgy_counts"] = df_filtered.groupby(["Municipality", "Barangay"]).size().sort_values(ascending=False)
 
@@ -393,7 +441,7 @@ if len(df_f) < 30:
 
 res = compute_all(df_f)
 
-tabs = st.tabs(["Overview", "Results by Age Group", "Results by Sex", "Case Classification", "Results Across Time", "Geographic Hotspots", "Model Performance", "Significant Factors", "Forecast", "Decision Support"])
+tabs = st.tabs(["Overview", "Results by Age Group", "Results by Sex", "Case Classification", "Results Across Time", "Geographic Hotspots", "Model Performance", "Significant Factors", "Forecast", "Decision Support", "Hospital Analysis"])
 
 with tabs[0]:
     c1, c2, c3, c4 = st.columns(4)
@@ -534,6 +582,14 @@ with tabs[4]:
         ax.set_ylabel("Cases")
         ax.set_title("Monthly incidence")
         ax.grid(alpha=0.3)
+        # Adaptive date ticks keep the full filtered range visible without crowding labels.
+        locator = mdates.AutoDateLocator(minticks=5, maxticks=9)
+        ax.xaxis.set_major_locator(locator)
+        ax.xaxis.set_major_formatter(mdates.ConciseDateFormatter(locator))
+        ax.set_xlim(monthly.index.min(), monthly.index.max())
+        ax.margins(x=0.01)
+        fig.autofmt_xdate(rotation=45, ha="right")
+        fig.tight_layout()
         st.pyplot(fig)
         plt.close()
     weekly = res["weekly"]
@@ -544,6 +600,14 @@ with tabs[4]:
         ax.set_ylabel("Cases")
         ax.set_title("Weekly incidence")
         ax.grid(alpha=0.3)
+        # Keep weekly observations while adapting date-label spacing to the selected range.
+        locator = mdates.AutoDateLocator(minticks=5, maxticks=9)
+        ax.xaxis.set_major_locator(locator)
+        ax.xaxis.set_major_formatter(mdates.ConciseDateFormatter(locator))
+        ax.set_xlim(weekly.index.min(), weekly.index.max())
+        ax.margins(x=0.01)
+        fig.autofmt_xdate(rotation=45, ha="right")
+        fig.tight_layout()
         st.pyplot(fig)
         plt.close()
     if len(monthly) > 0:
@@ -728,3 +792,189 @@ with tabs[9]:
 
 st.markdown("---")
 st.caption("Bantay Dengue Dashboard - computed results from the Agusan del Sur dengue case dataset.")
+
+with tabs[10]:
+    st.markdown("### Hospital and Health Facility Analysis")
+    st.write(
+        "This section summarizes records marked as admitted (Admitted = Y) using both "
+        "facility-related fields available in the dataset. The two fields are displayed "
+        "separately because the dataset does not establish that NameOfDru and Place Consulted "
+        "always identify the actual admitting hospital."
+    )
+
+    status = res["admission_status"]
+    total_filtered = len(df_f)
+    admitted_total = int(res["admitted_total"])
+    not_admitted = int(status.get("No", 0))
+    unknown_admission = int(status.get("Unknown", 0))
+
+    h1, h2, h3 = st.columns(3)
+    h1.metric("Admitted records", f"{admitted_total:,}")
+    h2.metric("Not admitted", f"{not_admitted:,}")
+    h3.metric("Admission status unknown", f"{unknown_admission:,}")
+    st.caption(
+        f"Admission rate among records with a known Yes/No status: "
+        f"{pct(admitted_total, admitted_total + not_admitted):.1f}%."
+    )
+
+    st.markdown("#### Admitted cases by NameOfDru (reporting facility)")
+    by_dru = res["admitted_by_dru"]
+    if len(by_dru):
+        dru_table = by_dru.rename_axis("NameOfDru").rename("Admitted cases").reset_index()
+        dru_table["Share of admitted cases (%)"] = (
+            dru_table["Admitted cases"] / admitted_total * 100
+        ).round(2) if admitted_total else 0
+        st.dataframe(dru_table, use_container_width=True, hide_index=True)
+        fig, ax = plt.subplots(figsize=(11, max(4, min(12, len(by_dru.head(20)) * 0.34))))
+        top_dru = by_dru.head(20).sort_values()
+        ax.barh(top_dru.index, top_dru.values, color="#1A237E", edgecolor="black")
+        ax.set_xlabel("Admitted dengue records")
+        ax.set_title("Top 20 reporting facilities among admitted cases")
+        ax.grid(axis="x", alpha=0.25)
+        fig.tight_layout()
+        st.pyplot(fig)
+        plt.close(fig)
+
+        # Facility map: map admitted DRU records to the municipality of the DRU.
+        # Points represent municipal centroids, not exact hospital coordinates.
+        st.markdown("#### Map of admitted cases by reporting-facility municipality")
+        dru_map_rows = df_f[df_f["Admitted"] == "Yes"].dropna(subset=["DRU_Municipality_Code"]).copy()
+        dru_map_rows["DRU_Municipality_Code"] = dru_map_rows["DRU_Municipality_Code"].astype(str).str.strip()
+        dru_municipality = {
+            "1600301": "Bayugan", "1600302": "Bunawan", "1600303": "Esperanza",
+            "1600304": "La Paz", "1600305": "Loreto", "1600306": "Prosperidad",
+            "1600307": "Rosario", "1600308": "San Francisco", "1600309": "San Luis",
+            "1600310": "Santa Josefa", "1600311": "Talacogon", "1600312": "Trento",
+            "1600313": "Veruela", "1600314": "Sibagat"
+        }
+        dru_muni_centers = {
+            "Bayugan": (8.71, 125.74), "Bunawan": (8.18, 125.99),
+            "Esperanza": (8.67, 125.64), "La Paz": (8.27, 125.80),
+            "Loreto": (8.18, 125.85), "Prosperidad": (8.60, 125.91),
+            "Rosario": (8.38, 126.00), "San Francisco": (8.50, 125.97),
+            "San Luis": (8.47, 125.96), "Santa Josefa": (7.98, 126.03),
+            "Talacogon": (8.45, 125.78), "Trento": (8.04, 126.06),
+            "Veruela": (8.06, 125.95), "Sibagat": (8.82, 125.69)
+        }
+        dru_map_rows["DRU_Municipality"] = dru_map_rows["DRU_Municipality_Code"].map(dru_municipality)
+        dru_map_rows = dru_map_rows.dropna(subset=["DRU_Municipality"])
+        if len(dru_map_rows):
+            facility_map = (
+                dru_map_rows.groupby("DRU_Municipality")
+                .agg(
+                    Admitted_Cases=("Admitted", "size"),
+                    Reporting_Facilities=("DRU_Name", "nunique"),
+                    Facility_Names=("DRU_Name", lambda s: ", ".join(
+                        s.dropna().value_counts().head(5).index.tolist()
+                    ))
+                )
+                .reset_index()
+            )
+            facility_map["lat"] = facility_map["DRU_Municipality"].map(
+                lambda x: dru_muni_centers[x][0]
+            )
+            facility_map["lon"] = facility_map["DRU_Municipality"].map(
+                lambda x: dru_muni_centers[x][1]
+            )
+            fig_facility_map = px.scatter_map(
+                facility_map,
+                lat="lat",
+                lon="lon",
+                size="Admitted_Cases",
+                color="Admitted_Cases",
+                color_continuous_scale="Reds",
+                size_max=48,
+                zoom=8,
+                center={"lat": 8.5, "lon": 125.9},
+                map_style="open-street-map",
+                hover_name="DRU_Municipality",
+                hover_data={
+                    "Admitted_Cases": True,
+                    "Reporting_Facilities": True,
+                    "Facility_Names": True,
+                    "lat": False,
+                    "lon": False
+                },
+                title="Admitted dengue records by DRU municipality"
+            )
+            fig_facility_map.update_layout(
+                margin={"r": 0, "t": 45, "l": 0, "b": 0}, height=560
+            )
+            st.plotly_chart(fig_facility_map, use_container_width=True)
+            st.caption(
+                "Map points are placed at municipality centers using the Muncity DRU code. "
+                "They show the reporting-facility municipality, not the exact hospital building. "
+                "The hover details list the top reporting facilities in each municipality."
+            )
+            st.dataframe(
+                facility_map[["DRU_Municipality", "Admitted_Cases", "Reporting_Facilities", "Facility_Names"]]
+                .sort_values("Admitted_Cases", ascending=False),
+                use_container_width=True,
+                hide_index=True
+            )
+        else:
+            st.info("No mappable DRU municipality codes are available in the current filters.")
+
+        st.download_button(
+            "Download NameOfDru admitted-case summary",
+            dru_table.to_csv(index=False).encode("utf-8"),
+            "admitted_cases_by_nameofdru.csv",
+            "text/csv"
+        )
+    else:
+        st.info("No admitted records with a populated NameOfDru field in the current filters.")
+
+    st.markdown("#### Admitted cases by Place Consulted")
+    by_place = res["admitted_by_place"]
+    if len(by_place):
+        place_table = by_place.rename_axis("Place Consulted").rename("Admitted cases").reset_index()
+        place_table["Share of admitted cases (%)"] = (
+            place_table["Admitted cases"] / admitted_total * 100
+        ).round(2) if admitted_total else 0
+        st.dataframe(place_table, use_container_width=True, hide_index=True)
+        fig, ax = plt.subplots(figsize=(11, max(4, min(12, len(by_place.head(20)) * 0.34))))
+        top_place = by_place.head(20).sort_values()
+        ax.barh(top_place.index, top_place.values, color="#FF6F00", edgecolor="black")
+        ax.set_xlabel("Admitted dengue records")
+        ax.set_title("Top 20 Place Consulted entries among admitted cases")
+        ax.grid(axis="x", alpha=0.25)
+        fig.tight_layout()
+        st.pyplot(fig)
+        plt.close(fig)
+        st.download_button(
+            "Download Place Consulted admitted-case summary",
+            place_table.to_csv(index=False).encode("utf-8"),
+            "admitted_cases_by_place_consulted.csv",
+            "text/csv"
+        )
+    else:
+        st.info("No admitted records with a populated Place Consulted field in the current filters.")
+
+    admission_monthly = res["admitted_by_date"]
+    st.markdown("#### Monthly admissions based on DAdmit")
+    if len(admission_monthly):
+        admission_monthly = admission_monthly.asfreq("MS", fill_value=0)
+        fig, ax = plt.subplots(figsize=(11, 3.8))
+        ax.plot(admission_monthly.index, admission_monthly.values, color="#2E7D32", marker="o", markersize=3)
+        ax.set_ylabel("Admitted cases")
+        ax.set_title("Monthly dengue admissions")
+        ax.grid(alpha=0.3)
+        ax.xaxis.set_major_locator(mdates.MonthLocator(interval=3))
+        ax.xaxis.set_major_formatter(mdates.DateFormatter("%Y-%m"))
+        ax.set_xlim(admission_monthly.index.min(), admission_monthly.index.max())
+        fig.autofmt_xdate(rotation=45, ha="right")
+        fig.tight_layout()
+        st.pyplot(fig)
+        plt.close(fig)
+    else:
+        st.info("No valid DAdmit dates are available for admitted records under the current filters.")
+
+    st.warning(
+        "Budget-allocation interpretation: use these counts as a preliminary workload indicator, "
+        "not as a confirmed count of patients physically admitted at each hospital. NameOfDru "
+        "identifies the reporting Disease Reporting Unit, while Place Consulted is a separate "
+        "dataset field and may contain RHUs, hospitals, or other entries. Confirm the actual "
+        "admitting-facility field and standardize facility names with the data provider before "
+        "making hospital-specific budget decisions."
+    )
+
